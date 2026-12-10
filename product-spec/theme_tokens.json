@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "name": "Karam",
+    "nameFa": "کارم"
+  },
+  "defaults": {
+    "themeMode": "system",
+    "palette": "karamIndigo",
+    "fontFamily": "Vazirmatn",
+    "fontScale": "normal"
+  },
+  "spacingDp": [
+    4,
+    8,
+    12,
+    16,
+    20,
+    24,
+    32,
+    40,
+    48
+  ],
+  "shapeDp": {
+    "taskCard": 16,
+    "button": 12,
+    "input": 12,
+    "dialog": 20
+  },
+  "typographySp": {
+    "caption": 12,
+    "bodySmall": 14,
+    "body": 16,
+    "bodyLarge": 18,
+    "title": 20,
+    "headline": 24,
+    "display": 28
+  },
+  "density": {
+    "compact": 8,
+    "normal": 12,
+    "comfortable": 16
+  },
+  "themes": {
+    "light": {
+      "background": "#F7F8FC",
+      "surface": "#FFFFFF",
+      "surfaceVariant": "#EEF1F7",
+      "text": "#202638",
+      "textSecondary": "#667085",
+      "outline": "#DDE2EA",
+      "error": "#C83E55",
+      "onAccent": "#FFFFFF"
+    },
+    "dark": {
+      "background": "#10131B",
+      "surface": "#181D28",
+      "surfaceVariant": "#222A39",
+      "text": "#F1F4FA",
+      "textSecondary": "#AAB3C5",
+      "outline": "#343D4D",
+      "error": "#FF8494",
+      "onAccent": "#10131B"
+    }
+  },
+  "palettes": {
+    "karamIndigo": {
+      "lightAccent": "#5967D8",
+      "darkAccent": "#A6AEFF"
+    },
+    "ocean": {
+      "lightAccent": "#167C9A",
+      "darkAccent": "#6BC6DB"
+    },
+    "forest": {
+      "lightAccent": "#2F8062",
+      "darkAccent": "#6EC8A4"
+    },
+    "warm": {
+      "lightAccent": "#B86D48",
+      "darkAccent": "#E7A17C"
+    }
+  },
+  "quadrants": {
+    "q1": {
+      "light": "#D9485F",
+      "dark": "#FF7B8D",
+      "labelFa": "مهم و فوری"
+    },
+    "q2": {
+      "light": "#D97732",
+      "dark": "#F2A66D",
+      "labelFa": "مهم و غیرفوری"
+    },
+    "q3": {
+      "light": "#B68A18",
+      "dark": "#E4C05A",
+      "labelFa": "غیرمهم و فوری"
+    },
+    "q4": {
+      "light": "#778195",
+      "dark": "#AAB3C5",
+      "labelFa": "غیرمهم و غیرفوری"
+    }
+  },
+  "customizableRoles": [
+    "text",
+    "background",
+    "surface",
+    "accent",
+    "q1",
+    "q2",
+    "q3",
+    "q4"
+  ],
+  "accessibility": {
+    "normalTextContrastMin": 4.5,
+    "largeTextAndImportantGraphicsContrastMin": 3.0,
+    "warnOnLowContrast": true,
+    "offerAutoAdjust": true,
+    "silentlyChangeUserColors": false
+  },
+  "notes": [
+    "All values are proposed initial design tokens, not confirmed user preferences.",
+    "All UI colors must be read from the app theme; do not hard-code colors in individual Composables.",
+    "Persist selected theme mode, palette, and custom colors locally with DataStore."
+  ]
+}
