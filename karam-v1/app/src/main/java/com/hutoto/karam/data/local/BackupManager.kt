@@ -41,6 +41,8 @@ class BackupManager(private val db: KaramDatabase, private val preferences: Kara
         fun <T> parse(key: String, type: TypeToken<List<T>>): List<T> =
             run { require(root.has(key) && root.get(key).isJsonArray) { "بخش $key در فایل پشتیبان وجود ندارد." }; gson.fromJson(root.getAsJsonArray(key), type.type) }
 
+        root.getAsJsonArray("tasks").forEach { item -> listOf("tagsCsv","subtasks").forEach { key -> if (!item.asJsonObject.has(key) || item.asJsonObject.get(key).isJsonNull) item.asJsonObject.addProperty(key, "") } }
+        root.getAsJsonArray("tasks").forEach { item -> if (!item.asJsonObject.has("recurrence") || item.asJsonObject.get("recurrence").isJsonNull) item.asJsonObject.addProperty("recurrence", "NONE") }
         val tasks = parse("tasks", object : TypeToken<List<TaskEntity>>() {})
         val lists = parse("lists", object : TypeToken<List<TaskListEntity>>() {})
         val goals = parse("goals", object : TypeToken<List<GoalEntity>>() {})

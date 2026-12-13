@@ -78,10 +78,11 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(ReminderScheduler.CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) { db.reminderDao().upsert(reminder.copy(status = "MISSED")); return@launch }
                 if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) { db.reminderDao().upsert(reminder.copy(status = "MISSED")); return@launch }
                 val openApp = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val snooze = PendingIntent.getBroadcast(context, id.toInt(), Intent(context, SnoozeReceiver::class.java).putExtra("reminderId",id).putExtra("taskId",taskId), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_stat_karam).setContentTitle("یادآوری کارام")
-                    .setContentText(task.title).setStyle(NotificationCompat.BigTextStyle().bigText(task.title))
-                    .setAutoCancel(true).setContentIntent(openApp).build()
+                    .setContentText(if (com.hutoto.karam.appLockEnabled(context)) "یک کار نیاز به توجه دارد" else task.title).setStyle(NotificationCompat.BigTextStyle().bigText(if (com.hutoto.karam.appLockEnabled(context)) "یک کار نیاز به توجه دارد" else task.title))
+                    .addAction(R.drawable.ic_stat_karam, "۱۵ دقیقه دیگر", snooze).setAutoCancel(true).setContentIntent(openApp).build()
                 manager.notify(id.toInt(), notification)
                 db.reminderDao().upsert(reminder.copy(status = "SENT", sentAt = System.currentTimeMillis()))
             } catch (_: SecurityException) { } finally { pending.finish() }
@@ -101,6 +102,26 @@ class BootReceiver : BroadcastReceiver() {
                     ReminderScheduler.schedule(context, reminder.id, reminder.taskId, reminder.remindAt, task.title)
                 }
             } finally { pendingResult.finish() }
+        }
+    }
+}
+
+class SnoozeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getLongExtra("reminderId",-1)
+        val taskId = intent.getLongExtra("taskId",-1)
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val db = KaramDatabase.get(context)
+                val task = db.taskDao().getById(taskId) ?: return@launch
+                if(task.deletedAt != null || task.status in setOf("COMPLETED","DISCARDED","EXPIRED")) return@launch
+                val reminder = db.reminderDao().getForTask(taskId).firstOrNull { it.id == id && it.status == "SENT" } ?: return@launch
+                val at = System.currentTimeMillis()+15*60_000L
+                db.reminderDao().upsert(reminder.copy(remindAt=at,status="PENDING",sentAt=null))
+                ReminderScheduler.schedule(context,id,taskId,at,task.title)
+                context.getSystemService(NotificationManager::class.java).cancel(id.toInt())
+            } finally { pending.finish() }
         }
     }
 }

@@ -87,14 +87,15 @@ interface TaskHistoryDao {
 
 @Dao
 interface NoteDao {
-    @Query("SELECT * FROM notes WHERE deletedAt IS NULL AND isArchived = 0 ORDER BY isPinned DESC, updatedAt DESC") fun observeActive(): Flow<List<NoteEntity>>
+    @Query("SELECT * FROM notes WHERE deletedAt IS NULL AND isArchived = 0 ORDER BY isPinned DESC, manualOrder DESC, updatedAt DESC") fun observeActive(): Flow<List<NoteEntity>>
     @Query("""SELECT DISTINCT notes.* FROM notes LEFT JOIN note_checklist_items ON notes.id = note_checklist_items.noteId
         WHERE notes.deletedAt IS NULL AND notes.isArchived = 0 AND
         (:query = '' OR notes.title LIKE '%' || :query || '%' OR notes.content LIKE '%' || :query || '%' OR notes.tagsCsv LIKE '%' || :query || '%' OR note_checklist_items.text LIKE '%' || :query || '%')
-        ORDER BY notes.isPinned DESC, notes.updatedAt DESC""")
+        ORDER BY notes.isPinned DESC, notes.manualOrder DESC, notes.updatedAt DESC""")
     fun searchActive(query: String): Flow<List<NoteEntity>>
     @Query("SELECT * FROM notes WHERE deletedAt IS NULL AND isArchived = 1 ORDER BY updatedAt DESC") fun observeArchived(): Flow<List<NoteEntity>>
     @Query("SELECT * FROM notes WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun observeTrash(): Flow<List<NoteEntity>>
+    @Query("UPDATE notes SET manualOrder = :position WHERE id = :id") suspend fun setOrder(id: Long, position: Long)
     @Query("SELECT * FROM notes") suspend fun getAll(): List<NoteEntity>
     @Query("SELECT * FROM notes WHERE id = :id LIMIT 1") suspend fun getById(id: Long): NoteEntity?
     @Upsert suspend fun upsert(item: NoteEntity): Long
@@ -105,6 +106,7 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE id = :id") suspend fun deletePermanently(id: Long)
     @Query("DELETE FROM notes") suspend fun clearAll()
     @Query("SELECT * FROM note_checklist_items WHERE noteId = :noteId ORDER BY sortOrder, id") fun observeChecklist(noteId: Long): Flow<List<NoteChecklistItemEntity>>
+    @Query("SELECT * FROM note_checklist_items WHERE id = :id LIMIT 1") suspend fun getChecklistItem(id: Long): NoteChecklistItemEntity?
     @Query("SELECT * FROM note_checklist_items WHERE noteId = :noteId ORDER BY sortOrder, id") suspend fun getChecklist(noteId: Long): List<NoteChecklistItemEntity>
     @Upsert suspend fun upsertChecklist(item: NoteChecklistItemEntity): Long
     @Upsert suspend fun upsertChecklistAll(items: List<NoteChecklistItemEntity>)
