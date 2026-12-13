@@ -13,7 +13,8 @@ class BackupManager(private val db: KaramDatabase, private val preferences: Kara
     private val gson = Gson()
 
     suspend fun exportJson(): String {
-        val root = JsonObject().apply {
+        val settings = preferences.flow.first()
+        val root = db.withTransaction { JsonObject().apply {
             addProperty("app", "Karam")
             addProperty("schemaVersion", 1)
             addProperty("exportedAt", System.currentTimeMillis())
@@ -27,14 +28,14 @@ class BackupManager(private val db: KaramDatabase, private val preferences: Kara
             add("notes", gson.toJsonTree(db.noteDao().getAll()))
             val checklist = db.noteDao().getAll().flatMap { db.noteDao().getChecklist(it.id) }
             add("checklistItems", gson.toJsonTree(checklist))
-            add("settings", gson.toJsonTree(preferences.flow.first()))
-        }
+            add("settings", gson.toJsonTree(settings))
+        } }
         return gson.toJson(root)
     }
 
     suspend fun importJson(json: String) {
         val root = JsonParser.parseString(json).asJsonObject
-        require(root.get("app")?.asString == "Karam") { "این فایل پشتیبان متعلق به کارم نیست." }
+        require(root.get("app")?.asString == "Karam") { "این فایل پشتیبان متعلق به کارام نیست." }
         require(root.get("schemaVersion")?.asInt == 1) { "نسخه فایل پشتیبان پشتیبانی نمی‌شود." }
 
         fun <T> parse(key: String, type: TypeToken<List<T>>): List<T> =
@@ -58,21 +59,24 @@ class BackupManager(private val db: KaramDatabase, private val preferences: Kara
         val colors = listOf(settings.accent, settings.backgroundLight, settings.cardLight, settings.textLight, settings.backgroundDark, settings.cardDark, settings.textDark, settings.secondaryText, settings.q1, settings.q2, settings.q3, settings.q4, settings.noteYellow, settings.noteGreen, settings.noteBlue, settings.noteLilac, settings.notePink)
         require(colors.all { Regex("^#[0-9A-Fa-f]{6}$").matches(it) }) { "رنگ‌های پشتیبان نامعتبر است." }
 
-        require(tasks.all { it.title.isNotBlank() }) { "یکی از عنوان‌های تسک در فایل پشتیبان خالی است." }
+        require(tasks.all { it.title.isNotBlank() }) { "یکی از عنوان‌های کار در فایل پشتیبان خالی است." }
         require(notes.all { !it.title.isNullOrBlank() || !it.content.isNullOrBlank() || it.type == "CHECKLIST" }) {
             "یادداشت نامعتبر در فایل پشتیبان وجود دارد."
         }
+        listOf(lists.map { it.id }, goals.map { it.id }, projects.map { it.id }, reminders.map { it.id }, weekly.map { it.id }, history.map { it.id }, notes.map { it.id }, checklist.map { it.id }).forEach { ids ->
+            require(ids.all { it > 0 } && ids.distinct().size == ids.size) { "شناسه تکراری یا نامعتبر در پشتیبان" }
+        }
         val taskIds = tasks.map { it.id }.toSet()
-        require(taskIds.size == tasks.size && taskIds.all { it > 0 }) { "شناسه تسک تکراری یا نامعتبر است." }
+        require(taskIds.size == tasks.size && taskIds.all { it > 0 }) { "شناسه کار تکراری یا نامعتبر است." }
         val listIds = lists.map { it.id }.toSet()
         val goalIds = goals.map { it.id }.toSet()
         val projectIds = projects.map { it.id }.toSet()
-        require(tasks.all { (it.projectId == null || it.projectId in projectIds) && (it.listId == null || it.listId in listIds) }) { "پیوند پروژه یا لیست یک تسک در فایل پشتیبان معتبر نیست." }
+        require(tasks.all { (it.projectId == null || it.projectId in projectIds) && (it.listId == null || it.listId in listIds) }) { "پیوند پروژه یا لیست یک کار در فایل پشتیبان معتبر نیست." }
         require(projects.all { it.goalId == null || it.goalId in goalIds }) { "پروژه‌ای به هدف ناموجود متصل شده است." }
         require(notes.all { (it.linkedTaskId == null || it.linkedTaskId in taskIds) && (it.linkedProjectId == null || it.linkedProjectId in projectIds) }) { "پیوند یادداشت در فایل پشتیبان معتبر نیست." }
-        require(reminders.all { it.taskId in taskIds }) { "یادآوری بدون تسک مرتبط در فایل وجود دارد." }
+        require(reminders.all { it.taskId in taskIds }) { "یادآوری بدون کار مرتبط در فایل وجود دارد." }
         require(weekly.all { (it.goalId == null || it.goalId in goalIds) && (it.projectId == null || it.projectId in projectIds) && (it.taskId == null || it.taskId in taskIds) }) { "پیوند تعهد هفتگی در فایل پشتیبان معتبر نیست." }
-        require(history.all { it.taskId in taskIds }) { "رویداد تاریخچه بدون تسک مرتبط در فایل وجود دارد." }
+        require(history.all { it.taskId in taskIds }) { "رویداد تاریخچه بدون کار مرتبط در فایل وجود دارد." }
         require(checklist.all { item -> notes.any { it.id == item.noteId } }) { "آیتم چک‌لیست بدون یادداشت مرتبط وجود دارد." }
 
         db.withTransaction {

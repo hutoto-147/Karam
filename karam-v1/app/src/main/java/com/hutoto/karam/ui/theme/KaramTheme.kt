@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
 import com.hutoto.karam.data.preferences.KaramPreferences
@@ -46,12 +47,12 @@ fun KaramTheme(prefs: KaramPreferences, content: @Composable () -> Unit) {
     val onSurface = if (dark) color(prefs.textDark, Color(0xFFEDF0F5)) else color(prefs.textLight, Color(0xFF202B38))
     val secondary = if (dark) Color(0xFFB6C0CD) else color(prefs.secondaryText, Color(0xFF5C6878))
     val scheme = if (dark) darkColorScheme(
-        primary = accent, onPrimary = if (accent.luminance() > .179f) Color.Black else Color.White, secondary = accent,
+        primary = accent, onPrimary = if (accent.luminance() > .179f) Color.Black else Color.White, secondary = accent, secondaryContainer = accent.copy(alpha = 0.18f).compositeOver(surface), onSecondaryContainer = onSurface, primaryContainer = accent.copy(alpha = 0.18f).compositeOver(surface), onPrimaryContainer = onSurface, surfaceTint = accent,
         background = bg, onBackground = onSurface, surface = surface, onSurface = onSurface,
         surfaceVariant = surface, onSurfaceVariant = secondary, outline = secondary.copy(alpha = .55f),
         error = color(prefs.q1, Color(0xFFC94B4B))
     ) else lightColorScheme(
-        primary = accent, onPrimary = if (accent.luminance() > .179f) Color.Black else Color.White, secondary = accent,
+        primary = accent, onPrimary = if (accent.luminance() > .179f) Color.Black else Color.White, secondary = accent, secondaryContainer = accent.copy(alpha = 0.18f).compositeOver(surface), onSecondaryContainer = onSurface, primaryContainer = accent.copy(alpha = 0.18f).compositeOver(surface), onPrimaryContainer = onSurface, surfaceTint = accent,
         background = bg, onBackground = onSurface, surface = surface, onSurface = onSurface,
         surfaceVariant = surface, onSurfaceVariant = secondary, outline = secondary.copy(alpha = .55f),
         error = color(prefs.q1, Color(0xFFC94B4B))
@@ -59,6 +60,9 @@ fun KaramTheme(prefs: KaramPreferences, content: @Composable () -> Unit) {
     val font = when (prefs.fontFamily) {
         "SERIF" -> FontFamily.Serif
         "MONO" -> FontFamily.Monospace
+        "CONDENSED" -> FontFamily(android.graphics.Typeface.create("sans-serif-condensed", 0))
+        "MEDIUM" -> FontFamily(android.graphics.Typeface.create("sans-serif-medium", 0))
+        "LIGHT" -> FontFamily(android.graphics.Typeface.create("sans-serif-light", 0))
         else -> FontFamily.SansSerif
     }
     val base = Typography()

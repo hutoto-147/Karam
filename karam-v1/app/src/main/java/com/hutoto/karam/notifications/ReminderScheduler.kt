@@ -21,7 +21,7 @@ object ReminderScheduler {
 
     fun createChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "یادآوری‌های کارم", NotificationManager.IMPORTANCE_DEFAULT)
+            val channel = NotificationChannel(CHANNEL_ID, "یادآوری‌های کارام", NotificationManager.IMPORTANCE_DEFAULT)
             channel.description = "یادآوری محلی کارها"
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
@@ -75,11 +75,11 @@ class ReminderReceiver : BroadcastReceiver() {
                 }
                 ReminderScheduler.createChannel(context)
                 val manager = context.getSystemService(NotificationManager::class.java)
-                if (!manager.areNotificationsEnabled()) return@launch
-                if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return@launch
+                if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(ReminderScheduler.CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) { db.reminderDao().upsert(reminder.copy(status = "MISSED")); return@launch }
+                if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) { db.reminderDao().upsert(reminder.copy(status = "MISSED")); return@launch }
                 val openApp = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_stat_karam).setContentTitle("یادآوری کارم")
+                    .setSmallIcon(R.drawable.ic_stat_karam).setContentTitle("یادآوری کارام")
                     .setContentText(task.title).setStyle(NotificationCompat.BigTextStyle().bigText(task.title))
                     .setAutoCancel(true).setContentIntent(openApp).build()
                 manager.notify(id.toInt(), notification)

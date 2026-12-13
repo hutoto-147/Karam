@@ -1,7 +1,6 @@
 package com.hutoto.karam
 
 import android.app.Activity
-import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.Manifest
 import android.content.Context
@@ -58,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.view.WindowInsetsControllerCompat
@@ -80,10 +80,8 @@ import kotlinx.coroutines.withContext
 import androidx.room.withTransaction
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,7 +92,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs by preferences.flow.collectAsState(initial = KaramPreferences())
             KaramTheme(prefs) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, LocalCalendarType provides prefs.calendarType) {
                     KaramRoot(database, preferences, prefs)
                 }
             }
@@ -103,7 +101,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Screen(val title: String) {
-    TODAY("امروز"), TASKS("کارها"), TIMELINE("تقویم"), GOALS("اهداف"), NOTES("یادداشت‌ها"),
+    TODAY("خانه"), TASKS("کارها"), TIMELINE("تقویم"), GOALS("اهداف"), NOTES("یادداشت‌ها"),
     INBOX("صندوق ورودی"), MATRIX("ماتریس آیزنهاور"), LISTS("لیست‌ها"), WEEKLY("مرور هفتگی"),
     INSIGHTS("گزارش عملکرد"), HISTORY("تاریخچه"), SETTINGS("تنظیمات"), BACKUP("پشتیبان‌گیری"),
     ARCHIVE("بایگانی یادداشت‌ها"), TRASH("سطل زباله یادداشت‌ها")
@@ -137,6 +135,7 @@ private fun KaramRoot(db: KaramDatabase, prefsStore: KaramPreferencesStore, pref
     val weekly by db.weeklyFocusDao().observeAll().collectAsState(initial = emptyList())
     val history by db.historyDao().observeAll().collectAsState(initial = emptyList())
     var screen by rememberSaveable { mutableStateOf(Screen.TODAY.name) }
+    var calendarFromHome by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var taskEditorOpen by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
@@ -152,6 +151,28 @@ private fun KaramRoot(db: KaramDatabase, prefsStore: KaramPreferencesStore, pref
     var postponeTask by remember { mutableStateOf<TaskEntity?>(null) }
     var confirmStatus by remember { mutableStateOf<Pair<TaskEntity, String>?>(null) }
 
+    LaunchedEffect(Unit) {
+        val intent = context.findActivity()?.intent
+        val kind = intent?.getStringExtra("widget_kind")
+        val id = intent?.getLongExtra("widget_item", -1L) ?: -1L
+        if (kind == "TASKS" || kind == "NOTES") {
+            screen = kind
+            if (kind == "TASKS") {
+                editingTask = if (id > 0) db.taskDao().getById(id) else null
+                taskEditorOpen = editingTask != null || intent?.getBooleanExtra("widget_add", false) == true
+            } else {
+                editingNote = if (id > 0) db.noteDao().getById(id) else null
+                noteEditorOpen = editingNote != null || intent?.getBooleanExtra("widget_add", false) == true
+            }
+        }
+    }
+    DisposableEffect(db) {
+        val observer = object : androidx.room.InvalidationTracker.Observer("tasks", "notes", "note_checklist_items") {
+            override fun onInvalidated(tables: Set<String>) { refreshKaramWidgets(context.applicationContext) }
+        }
+        db.invalidationTracker.addObserver(observer)
+        onDispose { db.invalidationTracker.removeObserver(observer) }
+    }
     val currentScreen = runCatching { Screen.valueOf(screen) }.getOrDefault(Screen.TODAY)
 
     LaunchedEffect(tasks) {
@@ -173,7 +194,7 @@ private fun KaramRoot(db: KaramDatabase, prefsStore: KaramPreferencesStore, pref
 
     fun openTask(task: TaskEntity? = null) { editingTask = task; taskEditorOpen = true }
     fun openNote(note: NoteEntity? = null) { editingNote = note; noteEditorOpen = true }
-    fun setScreen(value: Screen) { screen = value.name }
+    fun setScreen(value: Screen) { calendarFromHome = false; screen = value.name }
     fun changeStatus(task: TaskEntity, status: String) {
         scope.launch {
             val now = System.currentTimeMillis()
@@ -201,20 +222,21 @@ private fun KaramRoot(db: KaramDatabase, prefsStore: KaramPreferencesStore, pref
         }
     }
 
-    BackHandler(currentScreen != Screen.TODAY) { setScreen(Screen.TODAY) }
+    BackHandler(currentScreen != Screen.TODAY) { setScreen(if (currentScreen == Screen.BACKUP) Screen.SETTINGS else Screen.TODAY) }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KaramMark(Modifier.size(30.dp)); Text("کارم", fontWeight = FontWeight.Bold)
+                    KaramMark(Modifier.size(30.dp)); Text("کارام", fontWeight = FontWeight.Bold)
                     if (currentScreen != Screen.TODAY) Text("· ${currentScreen.title}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } },
                 actions = {
-                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "منو") }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        listOf(Screen.INBOX, Screen.MATRIX, Screen.LISTS, Screen.WEEKLY, Screen.INSIGHTS, Screen.HISTORY, Screen.SETTINGS, Screen.BACKUP).forEach { item ->
-                            DropdownMenuItem(text = { Text(item.title) }, onClick = { setScreen(item); menuOpen = false })
+                    FilledTonalIconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.MoreVert, contentDescription = "منو", modifier = Modifier.size(30.dp)) }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, modifier = Modifier.width(280.dp)) {
+                        listOf(Screen.INBOX, Screen.MATRIX, Screen.LISTS, Screen.WEEKLY, Screen.INSIGHTS, Screen.HISTORY, Screen.SETTINGS).forEach { item ->
+                            if (item in listOf(Screen.INSIGHTS, Screen.SETTINGS)) HorizontalDivider()
+                            DropdownMenuItem(text = { Text(item.title) }, leadingIcon = { Icon(when(item) { Screen.INBOX -> Icons.Outlined.Inbox; Screen.MATRIX -> Icons.Outlined.Tune; Screen.LISTS -> Icons.Outlined.ListAlt; Screen.WEEKLY -> Icons.Outlined.CalendarMonth; Screen.INSIGHTS -> Icons.Outlined.BarChart; Screen.HISTORY -> Icons.Outlined.History; else -> Icons.Outlined.Settings }, null) }, onClick = { setScreen(item); menuOpen = false })
                         }
                     }
                 }
@@ -222,7 +244,7 @@ private fun KaramRoot(db: KaramDatabase, prefsStore: KaramPreferencesStore, pref
         },
         bottomBar = {
             NavigationBar {
-                val main = listOf(Screen.TODAY, Screen.TASKS, Screen.TIMELINE, Screen.GOALS, Screen.NOTES)
+                val main = listOf(Screen.TODAY, Screen.TASKS, Screen.NOTES, Screen.GOALS, Screen.TIMELINE)
                 main.forEach { item ->
                     NavigationBarItem(
                         selected = currentScreen == item,
@@ -235,7 +257,7 @@ private fun KaramRoot(db: KaramDatabase, prefsStore: KaramPreferencesStore, pref
         },
         floatingActionButton = {
             when (currentScreen) {
-                Screen.TODAY, Screen.TASKS, Screen.INBOX, Screen.TIMELINE -> FloatingActionButton(onClick = { openTask() }) { Icon(Icons.Outlined.Add, contentDescription = "تسک جدید") }
+                Screen.TODAY, Screen.TASKS, Screen.INBOX, Screen.TIMELINE -> FloatingActionButton(onClick = { openTask() }) { Icon(Icons.Outlined.Add, contentDescription = "کار جدید") }
                 Screen.NOTES -> FloatingActionButton(onClick = { openNote() }) { Icon(Icons.Outlined.Add, contentDescription = "یادداشت جدید") }
                 Screen.GOALS -> FloatingActionButton(onClick = { editingGoal = null; goalEditorOpen = true }) { Icon(Icons.Outlined.Add, contentDescription = "هدف جدید") }
                 else -> Unit
@@ -244,7 +266,7 @@ private fun KaramRoot(db: KaramDatabase, prefsStore: KaramPreferencesStore, pref
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (currentScreen) {
-                Screen.TODAY -> TodayScreen(tasks, weekly, projects, prefs, ::openTask, { t -> changeStatus(t, "COMPLETED") })
+                Screen.TODAY -> TodayScreen(tasks, weekly, projects, prefs, ::openTask, { t -> changeStatus(t, "COMPLETED") }, { setScreen(Screen.TIMELINE); calendarFromHome = true })
                 Screen.TASKS -> TasksScreen(tasks, lists, prefs, ::openTask, { t -> changeStatus(t, "COMPLETED") }, { setScreen(Screen.MATRIX) }, { setScreen(Screen.INBOX) }, { setScreen(Screen.LISTS) }, { t, action ->
                     when (action) {
                         "DELEGATE" -> delegateTask = t
@@ -259,7 +281,7 @@ private fun KaramRoot(db: KaramDatabase, prefsStore: KaramPreferencesStore, pref
                 })
                 Screen.INBOX -> InboxScreen(tasks, prefs, ::openTask, { t -> changeStatus(t, "COMPLETED") })
                 Screen.MATRIX -> MatrixScreen(tasks, prefs, ::openTask, { t -> changeStatus(t, "COMPLETED") })
-                Screen.TIMELINE -> TimelineScreen(tasks, prefs, ::openTask)
+                Screen.TIMELINE -> TimelineScreen(tasks, prefs, ::openTask, calendarFromHome)
                 Screen.GOALS -> GoalsScreen(goals, projects, tasks, prefs, { editingGoal = it; goalEditorOpen = true }, { editingProject = null; projectEditorOpen = true }, { editingProject = it; projectEditorOpen = true })
                 Screen.NOTES -> NotesScreen(db, notes, prefs, ::openNote, { setScreen(Screen.ARCHIVE) }, { setScreen(Screen.TRASH) })
                 Screen.ARCHIVE -> NotesSpecialScreen(db, Screen.ARCHIVE, prefs, ::openNote, { setScreen(Screen.NOTES) })
@@ -336,8 +358,8 @@ private fun screenIcon(screen: Screen) = when (screen) {
 
 @Composable
 private fun KaramMark(modifier: Modifier = Modifier) {
-    Box(modifier.clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-        Text("K", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Black, fontSize = 20.sp)
+    Box(modifier.clip(CircleShape).background(Color.White).padding(2.dp).clip(CircleShape).background(Color(0xFF142D50)), contentAlignment = Alignment.Center) {
+        Text("K", color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp)
     }
 }
 
@@ -367,7 +389,7 @@ private fun EmptyState(title: String, description: String, onAdd: (() -> Unit)? 
 }
 
 @Composable
-private fun TodayScreen(tasks: List<TaskEntity>, weekly: List<WeeklyFocusEntity>, projects: List<ProjectEntity>, prefs: KaramPreferences, onEdit: (TaskEntity?) -> Unit, onComplete: (TaskEntity) -> Unit) {
+private fun TodayScreen(tasks: List<TaskEntity>, weekly: List<WeeklyFocusEntity>, projects: List<ProjectEntity>, prefs: KaramPreferences, onEdit: (TaskEntity?) -> Unit, onComplete: (TaskEntity) -> Unit, onCalendar: () -> Unit) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     val baseGroups = remember(tasks, now) { buildTodayGroups(tasks, now) }
@@ -392,7 +414,7 @@ private fun TodayScreen(tasks: List<TaskEntity>, weekly: List<WeeklyFocusEntity>
         val rest = value.filter { it.id !in strategicIds }; if (rest.isNotEmpty()) groups[key] = rest
     }
     ScreenColumn {
-        Text(todayTitle(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        TextButton(onClick = onCalendar) { Icon(Icons.Outlined.CalendarMonth, null); Spacer(Modifier.width(8.dp)); Text(todayTitle(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
         Text("تمرکز امروز؛ یک قدم روشن در هر لحظه", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MetricMini("فعال", tasks.count { it.status !in setOf("COMPLETED", "DISCARDED", "EXPIRED") }.toString(), Modifier.weight(1f))
@@ -542,12 +564,13 @@ private fun TaskCard(
                     textDecoration = if (completed && prefs.completedStyle in setOf("STRIKE", "BOTH")) TextDecoration.LineThrough else TextDecoration.None,
                     color = if (completed && prefs.completedStyle in setOf("FADED", "BOTH")) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                 )
+                val calendarType = LocalCalendarType.current
                 val meta = buildList {
                     q?.let { add("${it.name} · ${quadrantLabel(it)}") }
                     if (task.impact == "STRATEGIC") add("راهبردی")
-                    task.plannedAt?.let { add("برنامه ${formatDate(it)}") }
-                    task.deadlineAt?.let { add("مهلت ${formatDate(it)}") }
-                    task.expiresAt?.let { add("اعتبار تا ${formatDate(it)}") }
+                    task.plannedAt?.let { add("برنامه ${calendarLabel(it, "yyyy/MM/dd · HH:mm", calendarType)}") }
+                    task.deadlineAt?.let { add("مهلت ${calendarLabel(it, "yyyy/MM/dd · HH:mm", calendarType)}") }
+                    task.expiresAt?.let { add("اعتبار تا ${calendarLabel(it, "yyyy/MM/dd · HH:mm", calendarType)}") }
                     task.estimatedMinutes?.let { add("${it} دقیقه") }
                     if (task.status == "DELEGATED") add("واگذار شده${task.delegatedTo?.let { " به $it" } ?: ""}")
                     if (isOverdue(task)) add("عقب‌افتاده")
@@ -575,8 +598,8 @@ private fun quadrantLabel(q: Quadrant) = when (q) {
 }
 
 @Composable
-private fun TimelineScreen(tasks: List<TaskEntity>, prefs: KaramPreferences, onEdit: (TaskEntity?) -> Unit) {
-    var mode by rememberSaveable { mutableStateOf(prefs.defaultTimeline) }
+private fun TimelineScreen(tasks: List<TaskEntity>, prefs: KaramPreferences, onEdit: (TaskEntity?) -> Unit, fromHome: Boolean = false) {
+    var mode by rememberSaveable { mutableStateOf(if (fromHome) "DAY" else prefs.defaultTimeline) }
     var selected by rememberSaveable { mutableLongStateOf(startOfDay(System.currentTimeMillis())) }
     val calendar = android.icu.util.Calendar.getInstance(android.icu.util.ULocale(if (prefs.calendarType == "PERSIAN") "fa_IR@calendar=persian" else "fa_IR@calendar=gregorian"))
     calendar.timeInMillis = selected
@@ -625,6 +648,7 @@ private fun TimelineScreen(tasks: List<TaskEntity>, prefs: KaramPreferences, onE
             }
         }
         days.forEach { day ->
+            HorizontalDivider()
             SectionTitle(dayLabel(day, "EEEE d MMMM"), entries(day).size.toString())
             if (entries(day).isEmpty()) Text("کاری برای این روز ثبت نشده است.", style = MaterialTheme.typography.bodySmall)
             entries(day).forEach { task ->
@@ -658,7 +682,7 @@ private fun GoalsScreen(
             val goalTasks = tasks.filter { t -> goalProjects.any { it.id == t.projectId } }
             val done = goalTasks.count { it.status == "COMPLETED" }
             Card(Modifier.fillMaxWidth().clickable { onEditGoal(goal) }) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Outlined.Flag, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(goal.title, fontWeight = FontWeight.Bold); Spacer(Modifier.weight(1f)); Text(goalStatusLabel(goal.status), style = MaterialTheme.typography.labelSmall) }
                     if (goal.description.isNotBlank()) Text(goal.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("${goalProjects.size} پروژه · ${done} از ${goalTasks.size} کار انجام‌شده", style = MaterialTheme.typography.bodySmall)
@@ -700,7 +724,7 @@ private fun NotesScreen(db: KaramDatabase, notes: List<NoteEntity>, prefs: Karam
         }
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("جست‌وجوی یادداشت‌ها") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true)
         if (filtered.isEmpty()) {
-            EmptyState("یادداشتی ثبت نشده", "ایده‌ها، اطلاعات و چک‌لیست‌ها را مستقل از تسک‌ها نگه دار.", { onEdit(null) })
+            EmptyState("یادداشتی ثبت نشده", "ایده‌ها، اطلاعات و چک‌لیست‌ها را مستقل از کار‌ها نگه دار.", { onEdit(null) })
         } else if (gridMode) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 155.dp),
@@ -725,13 +749,14 @@ private fun NoteCard(db: KaramDatabase, note: NoteEntity, prefs: KaramPreference
     var menuOpen by remember { mutableStateOf(false) }
     val checklist by db.noteDao().observeChecklist(note.id).collectAsState(initial = emptyList())
     val noteColor = remember(note.colorHex, prefs) { safeColor(note.colorHex, Color(0xFFF7E6AF)) }
+    val noteInk = if (noteColor.luminance() > .179f) Color.Black else Color.White
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick), colors = CardDefaults.cardColors(containerColor = noteColor), shape = RoundedCornerShape(14.dp)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(note.title?.ifBlank { "یادداشت بدون عنوان" } ?: "یادداشت بدون عنوان", Modifier.weight(1f), color = Color(0xFF26313B), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize * prefs.noteScale))
-                if (note.isPinned) Icon(Icons.Outlined.PushPin, null, tint = Color(0xFF34495E))
+                Text(note.title?.ifBlank { "یادداشت بدون عنوان" } ?: "یادداشت بدون عنوان", Modifier.weight(1f), color = noteInk, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize * prefs.noteScale))
+                if (note.isPinned) Icon(Icons.Outlined.PushPin, null, tint = noteInk)
                 Box {
-                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, null, tint = Color(0xFF34495E)) }
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, null, tint = noteInk) }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text(if (note.isPinned) "برداشتن سنجاق" else "سنجاق") }, onClick = {
                             menuOpen = false
@@ -749,21 +774,21 @@ private fun NoteCard(db: KaramDatabase, note: NoteEntity, prefs: KaramPreference
                 }
             }
             if (note.type == "CHECKLIST") {
-                checklist.take(5).forEach { item ->
+                checklist.sortedBy { it.isChecked }.take(5).forEach { item ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = item.isChecked, onCheckedChange = { checked -> scope.launch {
+                        Checkbox(modifier = Modifier.size(40.dp), colors = CheckboxDefaults.colors(checkedColor = noteInk, uncheckedColor = noteInk, checkmarkColor = noteColor), checked = item.isChecked, onCheckedChange = { checked -> scope.launch {
                             val now = System.currentTimeMillis()
                             db.noteDao().upsertChecklist(item.copy(isChecked = checked, updatedAt = now))
                             db.noteDao().upsert(note.copy(updatedAt = now))
                         } })
-                        Text(item.text, color = Color(0xFF26313B), textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None, style = MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize * prefs.noteScale))
+                        Text(item.text, color = noteInk, textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None, style = MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize * prefs.noteScale))
                     }
                 }
-                if (checklist.size > 5) Text("و ${checklist.size - 5} مورد دیگر", color = Color(0xFF52606D), style = MaterialTheme.typography.bodySmall)
+                if (checklist.size > 5) Text("و ${checklist.size - 5} مورد دیگر", color = noteInk, style = MaterialTheme.typography.bodySmall)
             } else if (!note.content.isNullOrBlank()) {
-                Text(note.content.take(240), color = Color(0xFF26313B), maxLines = 6, style = MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize * prefs.noteScale))
+                Text(note.content.take(240), color = noteInk, maxLines = 6, style = MaterialTheme.typography.bodyMedium.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize * prefs.noteScale))
             }
-            if (note.tagsCsv.isNotBlank()) Text(note.tagsCsv.split(",").joinToString("  ·  ") { "#${it.trim()}" }, color = Color(0xFF52606D), style = MaterialTheme.typography.labelSmall)
+            if (note.tagsCsv.isNotBlank()) Text(note.tagsCsv.split(",").joinToString("  ·  ") { "#${it.trim()}" }, color = noteInk, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -834,7 +859,7 @@ private fun WeeklyReviewScreen(db: KaramDatabase, weekly: List<WeeklyFocusEntity
         OutlinedTextField(minutes, { minutes = it.filter(Char::isDigit).take(4) }, Modifier.fillMaxWidth(), label = { Text("زمان هدف (دقیقه)") }, singleLine = true)
         if (goals.isNotEmpty()) { Text("هدف مرتبط (اختیاری)"); SimpleDropdown(goals.firstOrNull { it.id == selectedGoalId }?.title ?: "بدون هدف", goals.map { it.id to it.title }) { selectedGoalId = it } }
         if (projects.isNotEmpty()) { Text("پروژه مرتبط (اختیاری)"); SimpleDropdown(projects.firstOrNull { it.id == selectedProjectId }?.title ?: "بدون پروژه", projects.map { it.id to it.title }) { selectedProjectId = it } }
-        if (tasks.isNotEmpty()) { Text("اقدام بعدی (اختیاری)"); SimpleDropdown(tasks.firstOrNull { it.id == selectedTaskId }?.title ?: "بدون تسک", tasks.filter { it.status !in setOf("COMPLETED", "DISCARDED", "EXPIRED") }.map { it.id to it.title }) { selectedTaskId = it } }
+        if (tasks.isNotEmpty()) { Text("اقدام بعدی (اختیاری)"); SimpleDropdown(tasks.firstOrNull { it.id == selectedTaskId }?.title ?: "بدون کار", tasks.filter { it.status !in setOf("COMPLETED", "DISCARDED", "EXPIRED") }.map { it.id to it.title }) { selectedTaskId = it } }
         Button(onClick = {
             if (commitment.isNotBlank()) scope.launch {
                 db.weeklyFocusDao().upsert(WeeklyFocusEntity(weekStart = start, goalId = selectedGoalId, projectId = selectedProjectId, taskId = selectedTaskId, commitmentText = commitment.trim(), targetMinutes = minutes.toIntOrNull()))
@@ -908,6 +933,7 @@ private fun HistoryScreen(tasks: List<TaskEntity>, history: List<TaskHistoryEnti
 
 private fun eventLabel(type: String, oldValue: String?, newValue: String?): String = when (type) {
     "CREATED" -> "ایجاد شد · ${newValue ?: ""}"
+    "EDITED" -> "اطلاعات کار ویرایش شد"
     "COMPLETED" -> "انجام شد"
     "STATUS_CHANGED" -> "تغییر وضعیت: ${statusLabel(oldValue ?: "")} ← ${statusLabel(newValue ?: "")}"
     "DELEGATED" -> "واگذار شد به ${newValue ?: ""}"
@@ -920,28 +946,29 @@ private fun eventLabel(type: String, oldValue: String?, newValue: String?): Stri
 private fun SettingsScreen(prefs: KaramPreferences, onSave: (KaramPreferences) -> Unit, onReset: () -> Unit, onBackup: () -> Unit, onRequestNotifications: () -> Unit) {
     var draft by remember(prefs) { mutableStateOf(prefs) }
     val valid = listOf(draft.accent, draft.backgroundLight, draft.cardLight, draft.textLight, draft.backgroundDark, draft.cardDark, draft.textDark, draft.secondaryText, draft.q1, draft.q2, draft.q3, draft.q4, draft.noteYellow, draft.noteGreen, draft.noteBlue, draft.noteLilac, draft.notePink).all(::validHex)
-    val noteColorsReadable = listOf(draft.noteYellow, draft.noteGreen, draft.noteBlue, draft.noteLilac, draft.notePink).all { contrastRatio("#26313B", it) >= 4.5 }
-    val contrastOk = valid && contrastRatio("#FFFFFF", draft.accent) >= 4.5 && contrastRatio(draft.textLight, draft.backgroundLight) >= 4.5 && contrastRatio(draft.textLight, draft.cardLight) >= 4.5 && contrastRatio(draft.secondaryText, draft.backgroundLight) >= 4.5 && contrastRatio(draft.textDark, draft.backgroundDark) >= 4.5 && contrastRatio(draft.textDark, draft.cardDark) >= 4.5 && noteColorsReadable
+    val contrastOk = valid && contrastRatio(draft.textLight, draft.backgroundLight) >= 4.5 && contrastRatio(draft.textLight, draft.cardLight) >= 4.5 && contrastRatio(draft.secondaryText, draft.backgroundLight) >= 4.5 && contrastRatio(draft.textDark, draft.backgroundDark) >= 4.5 && contrastRatio(draft.textDark, draft.cardDark) >= 4.5
     ScreenColumn {
         Text("ظاهر و شخصی‌سازی", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text("تنظیمات را تغییر بده و پیش‌نمایش را ببین؛ با اعمال، در همه بخش‌ها ذخیره می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         KaramTheme(draft) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("پیش‌نمایش کارم", color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.titleLarge)
+                    Text("پیش‌نمایش کارام", color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.titleLarge)
                     Text("برنامه امروز · مهم و غیرفوری", color = MaterialTheme.colorScheme.onBackground)
-                    Button(onClick = {}, enabled = false) { Text("نمونه دکمه") }
+                    Button(onClick = {}) { Text("نمونه دکمه") }
                 }
             }
         }
-        SectionTitle("تم برنامه")
+        SettingsGroup("تم برنامه") {
         ChoiceChips(draft.themeMode, listOf("SYSTEM" to "مطابق گوشی", "LIGHT" to "روشن", "DARK" to "تاریک", "CUSTOM" to "سفارشی")) { draft = draft.copy(themeMode = it) }
-        SectionTitle("فونت")
-        ChoiceChips(draft.fontFamily, listOf("SANS" to "ساده", "SERIF" to "سریف", "MONO" to "تک‌فاصله")) { draft = draft.copy(fontFamily = it) }
+        }
+        SettingsGroup("فونت و اندازه نوشته‌ها") {
+        ChoiceChips(draft.fontFamily, listOf("SANS" to "ساده", "SERIF" to "سریف", "MONO" to "تک‌فاصله", "CONDENSED" to "باریک", "MEDIUM" to "متوسط", "LIGHT" to "نازک")) { draft = draft.copy(fontFamily = it) }
         ScaleControl("اندازه کلی قلم", draft.fontScale) { draft = draft.copy(fontScale = it) }
         ScaleControl("اندازه عنوان‌ها", draft.titleScale) { draft = draft.copy(titleScale = it) }
         ScaleControl("اندازه متن یادداشت", draft.noteScale) { draft = draft.copy(noteScale = it) }
-        SectionTitle("پالت‌های آماده")
+        }
+        SettingsGroup("پالت‌های آماده") {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 "آبی خاکستری" to listOf("#486B91", "#C94B4B", "#D89038", "#C3A03D", "#89929C"),
@@ -950,7 +977,8 @@ private fun SettingsScreen(prefs: KaramPreferences, onSave: (KaramPreferences) -
                 "ذغالی" to listOf("#48515D", "#C94B4B", "#D89038", "#C3A03D", "#89929C")
             ).forEach { (name, colors) -> OutlinedButton(onClick = { draft = draft.copy(accent = colors[0], q1 = colors[1], q2 = colors[2], q3 = colors[3], q4 = colors[4]) }) { Text(name) } }
         }
-        SectionTitle("رنگ‌های اصلی")
+        }
+        SettingsGroup("رنگ‌های اصلی") {
         ColorField("رنگ اصلی", draft.accent) { draft = draft.copy(accent = it) }
         ColorField("پس‌زمینه روشن", draft.backgroundLight) { draft = draft.copy(backgroundLight = it) }
         ColorField("کارت روشن", draft.cardLight) { draft = draft.copy(cardLight = it) }
@@ -959,42 +987,49 @@ private fun SettingsScreen(prefs: KaramPreferences, onSave: (KaramPreferences) -
         ColorField("پس‌زمینه تاریک", draft.backgroundDark) { draft = draft.copy(backgroundDark = it) }
         ColorField("کارت تاریک", draft.cardDark) { draft = draft.copy(cardDark = it) }
         ColorField("متن تاریک", draft.textDark) { draft = draft.copy(textDark = it) }
-        SectionTitle("رنگ‌های ماتریس")
+        }
+        SettingsGroup("رنگ‌های ماتریس") {
         ColorField("Q1 · مهم و فوری", draft.q1) { draft = draft.copy(q1 = it) }
         ColorField("Q2 · مهم و غیرفوری", draft.q2) { draft = draft.copy(q2 = it) }
         ColorField("Q3 · غیرمهم و فوری", draft.q3) { draft = draft.copy(q3 = it) }
         ColorField("Q4 · غیرمهم و غیرفوری", draft.q4) { draft = draft.copy(q4 = it) }
-        SectionTitle("رنگ‌های مستقل یادداشت")
+        }
+        SettingsGroup("رنگ‌های مستقل یادداشت") {
         ColorField("زرد", draft.noteYellow) { draft = draft.copy(noteYellow = it) }
         ColorField("سبز", draft.noteGreen) { draft = draft.copy(noteGreen = it) }
         ColorField("آبی", draft.noteBlue) { draft = draft.copy(noteBlue = it) }
         ColorField("یاسی", draft.noteLilac) { draft = draft.copy(noteLilac = it) }
         ColorField("صورتی", draft.notePink) { draft = draft.copy(notePink = it) }
-        SectionTitle("تراکم و نمایش تسک")
+        }
+        SettingsGroup("تراکم و نمایش کار") {
         ChoiceChips(draft.density, listOf("COMPACT" to "فشرده", "NORMAL" to "معمولی", "COMFORTABLE" to "باز")) { draft = draft.copy(density = it) }
-        Text("نمایش تسک انجام‌شده")
+        Text("نمایش کار انجام‌شده")
         ChoiceChips(draft.completedStyle, listOf("FADED" to "کمرنگ", "STRIKE" to "خط‌خورده", "BOTH" to "هر دو", "HIDDEN" to "مخفی")) { draft = draft.copy(completedStyle = it) }
-        SectionTitle("تقویم")
+        }
+        SettingsGroup("تقویم") {
         Text("نوع تقویم")
         ChoiceChips(draft.calendarType, listOf("PERSIAN" to "شمسی", "GREGORIAN" to "میلادی")) { draft = draft.copy(calendarType = it) }
         Row(verticalAlignment = Alignment.CenterVertically) { Switch(draft.weekStartsSaturday, { draft = draft.copy(weekStartsSaturday = it) }); Text("شروع هفته تقویم از شنبه (در غیر این صورت دوشنبه)") }
         Text("نمای پیش‌فرض تقویم")
         ChoiceChips(draft.defaultTimeline, listOf("DAY" to "روز", "WEEK" to "هفته", "MONTH" to "ماه")) { draft = draft.copy(defaultTimeline = it) }
-        SectionTitle("گروه‌های صفحه امروز")
+        }
+        SettingsGroup("گروه‌های صفحه امروز") {
         listOf("عقب‌افتاده", "مهلت امروز", "مهم و فوری", "برنامه امروز", "نیازمند پیگیری", "سنجاق‌شده", "کارهای دیگر").forEach { group ->
             val hidden = draft.hiddenTodayGroups.split("|").filter { it.isNotBlank() }.toSet()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(group !in hidden, { shown -> draft = draft.copy(hiddenTodayGroups = (if (shown) hidden - group else hidden + group).joinToString("|")) }); Text(group)
             }
         }
-        SectionTitle("تمرکز راهبردی")
+        }
+        SettingsGroup("تمرکز راهبردی") {
         Text("جایگاه راهبردی روزانه: ${draft.strategicSlots}")
         Slider(draft.strategicSlots.toFloat(), { draft = draft.copy(strategicSlots = it.toInt()) }, valueRange = 0f..3f, steps = 2)
         Text("هشدار رکود پروژه: ${draft.stagnationDays} روز (۰ یعنی غیرفعال)")
         Slider(draft.stagnationDays.toFloat(), { draft = draft.copy(stagnationDays = it.toInt()) }, valueRange = 0f..30f, steps = 5)
-        SectionTitle("اعلان‌ها")
+        }
+        SettingsGroup("اعلان‌ها") {
         OutlinedButton(onClick = onRequestNotifications, modifier = Modifier.fillMaxWidth()) { Text("درخواست اجازه اعلان‌های یادآوری") }
-        Text("اگر اجازه اعلان داده نشود، تسک و زمان یادآوری همچنان ذخیره می‌شوند؛ نمایش اعلان تضمین نمی‌شود.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("اگر اجازه اعلان داده نشود، کار و زمان یادآوری همچنان ذخیره می‌شوند؛ نمایش اعلان تضمین نمی‌شود.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val settingsContext = LocalContext.current
         OutlinedButton(onClick = {
             val intent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, settingsContext.packageName)
@@ -1005,9 +1040,14 @@ private fun SettingsScreen(prefs: KaramPreferences, onSave: (KaramPreferences) -
                 runCatching { settingsContext.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:${settingsContext.packageName}"))) }
             }, modifier = Modifier.fillMaxWidth()) { Text("مجوز یادآوری دقیق") }
         }
-        SectionTitle("پشتیبان‌گیری")
+        }
+        SettingsGroup("ویجت‌های صفحه اصلی گوشی") {
+            WidgetSettings()
+        }
+        SettingsGroup("پشتیبان‌گیری") {
         OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Outlined.Backup, null); Spacer(Modifier.width(8.dp)); Text("خروجی و بازیابی اطلاعات") }
-        if (!valid) Text("کد رنگ باید با قالب #RRGGBB وارد شود.", color = MaterialTheme.colorScheme.error)
+        }
+        if (!valid) Text("یکی از رنگ‌های ذخیره‌شده نامعتبر است.", color = MaterialTheme.colorScheme.error)
         else if (!contrastOk) Text("کنتراست یکی از ترکیب‌های متن/زمینه یا متن دکمه کافی نیست. برای خوانایی، رنگ‌ها را اصلاح کن.", color = MaterialTheme.colorScheme.error)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onSave(draft) }, enabled = contrastOk, modifier = Modifier.weight(1f)) { Icon(Icons.Outlined.CheckCircle, null); Text("اعمال تنظیمات") }
@@ -1026,11 +1066,29 @@ private fun ScaleControl(label: String, value: Float, onChange: (Float) -> Unit)
 }
 
 @Composable
-private fun ColorField(label: String, value: String, onChange: (String) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(safeColor(value, MaterialTheme.colorScheme.primary)).then(Modifier))
-        OutlinedTextField(value, onChange, Modifier.weight(1f), label = { Text(label) }, singleLine = true, isError = !validHex(value))
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Text(if (open) "−" else "+")
+        }
+        if (open) Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
+}
+
+@Composable
+private fun ColorField(label: String, value: String, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clickable { open = true }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f)); Surface(Modifier.size(36.dp), shape = RoundedCornerShape(7.dp), color = safeColor(value, Color.White), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {}
+    }
+    if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(label) }, text = {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            KaramPalette.chunked(5).forEach { colors -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                colors.forEach { c -> Surface(Modifier.weight(1f).height(40.dp).clickable { onChange(c); open = false }, shape = RoundedCornerShape(6.dp), color = safeColor(c, Color.White), border = BorderStroke(if (c == value) 3.dp else 1.dp, MaterialTheme.colorScheme.outline)) {} }
+            } }
+        }
+    }, confirmButton = { TextButton(onClick = { open = false }) { Text("بستن") } })
 }
 
 @Composable
@@ -1109,12 +1167,12 @@ private fun TaskEditorDialog(db: KaramDatabase, initial: TaskEntity?, projects: 
     val q = quadrant(importance, urgency)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "تسک جدید" else "ویرایش تسک") },
+        title = { Text(if (initial == null) "کار جدید" else "ویرایش کار") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(title, { title = it; error = "" }, Modifier.fillMaxWidth(), label = { Text("عنوان کار") }, singleLine = true, isError = error.isNotBlank())
                 if (!advanced) Text("ثبت سریع فقط عنوان را ذخیره می‌کند و کار به صندوق ورودی می‌رود.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "بستن جزئیات" else "تکمیل اطلاعات تسک") }
+                TextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "بستن جزئیات" else "تکمیل اطلاعات کار") }
                 if (advanced) {
                     SectionTitle("اولویت")
                     Text("اهمیت")
@@ -1142,8 +1200,8 @@ private fun TaskEditorDialog(db: KaramDatabase, initial: TaskEntity?, projects: 
                         Text("لیست")
                         SimpleDropdown(lists.firstOrNull { it.id == listId }?.name ?: "بدون لیست", lists.map { it.id to it.name }) { listId = it }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) { Switch(pinned, { pinned = it }); Spacer(Modifier.width(8.dp)); Text("سنجاق کردن تسک") }
-                    OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("توضیحات داخلی تسک") }, minLines = 2)
+                    Row(verticalAlignment = Alignment.CenterVertically) { Switch(pinned, { pinned = it }); Spacer(Modifier.width(8.dp)); Text("سنجاق کردن کار") }
+                    OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("توضیحات داخلی کار") }, minLines = 2)
                 }
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }
@@ -1180,6 +1238,7 @@ private fun TaskEditorDialog(db: KaramDatabase, initial: TaskEntity?, projects: 
                         if (initial == null) db.historyDao().insert(TaskHistoryEntity(taskId = id, eventType = "CREATED", newValue = entity.status))
                         else if (initial.status != entity.status) db.historyDao().insert(TaskHistoryEntity(taskId = id, eventType = "STATUS_CHANGED", oldValue = initial.status, newValue = entity.status))
                         if (initial != null) {
+                            if (initial.title != entity.title || initial.note != entity.note || initial.expiresAt != entity.expiresAt || initial.projectId != entity.projectId || initial.listId != entity.listId || initial.impact != entity.impact || initial.horizon != entity.horizon || initial.estimatedMinutes != entity.estimatedMinutes) db.historyDao().insert(TaskHistoryEntity(taskId = id, eventType = "EDITED"))
                             val before = quadrant(initial.importance, initial.urgency)
                             val after = quadrant(entity.importance, entity.urgency)
                             if (before != after) db.historyDao().insert(TaskHistoryEntity(taskId = id, eventType = "QUADRANT_CHANGED", oldValue = before?.name, newValue = after?.name))
@@ -1216,23 +1275,21 @@ private fun SimpleDropdown(current: String, options: List<Pair<Long, String>>, o
 @Composable
 private fun DateTimeField(label: String, value: Long?, onChange: (Long?) -> Unit) {
     val context = LocalContext.current
-    val calendar = Calendar.getInstance().apply { if (value != null) timeInMillis = value }
+    val type = LocalCalendarType.current
+    var picking by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        TextButton(onClick = {
-            val initial = Calendar.getInstance().apply { if (value != null) timeInMillis = value }
-            DatePickerDialog(context, { _, year, month, day ->
-                val selected = Calendar.getInstance().apply {
-                    set(Calendar.DAY_OF_MONTH, 1); set(Calendar.YEAR, year); set(Calendar.MONTH, month); set(Calendar.DAY_OF_MONTH, day)
-                    set(Calendar.HOUR_OF_DAY, initial.get(Calendar.HOUR_OF_DAY)); set(Calendar.MINUTE, initial.get(Calendar.MINUTE)); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                }
-                TimePickerDialog(context, { _, hour, minute ->
-                    selected.set(Calendar.HOUR_OF_DAY, hour); selected.set(Calendar.MINUTE, minute)
-                    onChange(selected.timeInMillis)
-                }, initial.get(Calendar.HOUR_OF_DAY), initial.get(Calendar.MINUTE), true).show()
-            }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).show()
-        }) { Text(value?.let(::formatDate) ?: "انتخاب تاریخ و ساعت") }
+        TextButton(onClick = { picking = true }) { Text(value?.let { calendarLabel(it, "yyyy/MM/dd · HH:mm", type) } ?: "انتخاب تاریخ و ساعت") }
         if (value != null) IconButton(onClick = { onChange(null) }) { Icon(Icons.Outlined.Close, contentDescription = "پاک کردن") }
+    }
+    if (picking) CalendarPicker(value ?: System.currentTimeMillis(), type, { picking = false }) { date ->
+        picking = false
+        val selected = Calendar.getInstance().apply { timeInMillis = date }
+        TimePickerDialog(context, { _, hour, minute ->
+            selected.set(Calendar.HOUR_OF_DAY, hour); selected.set(Calendar.MINUTE, minute)
+            selected.set(Calendar.SECOND, 0); selected.set(Calendar.MILLISECOND, 0)
+            onChange(selected.timeInMillis)
+        }, selected.get(Calendar.HOUR_OF_DAY), selected.get(Calendar.MINUTE), true).show()
     }
 }
 
@@ -1377,7 +1434,7 @@ private fun NoteEditorDialog(db: KaramDatabase, initial: NoteEntity?, prefs: Kar
             runCatching { persist() }
         }
     }
-    val noteColors = listOf(prefs.noteYellow, prefs.noteGreen, prefs.noteBlue, prefs.noteLilac, prefs.notePink, "#FFFFFF", "#F0E1D1", "#E3E5E8")
+    val noteColors = (listOf(prefs.noteYellow, prefs.noteGreen, prefs.noteBlue, prefs.noteLilac, prefs.notePink) + KaramPalette).distinct()
     AlertDialog(onDismissRequest = { scope.launch { runCatching { persist() }; onDismiss() } }, title = { Text(if (initial == null) "یادداشت جدید" else "ویرایش یادداشت") }, text = {
         Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             ChoiceChips(type, listOf("TEXT" to "متنی", "CHECKLIST" to "چک‌لیست")) { type = it }
@@ -1386,7 +1443,7 @@ private fun NoteEditorDialog(db: KaramDatabase, initial: NoteEntity?, prefs: Kar
             OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), label = { Text("برچسب‌ها (با ویرگول جدا کن)") }, singleLine = true)
             Row(verticalAlignment = Alignment.CenterVertically) { Switch(pinned, { pinned = it }); Spacer(Modifier.width(8.dp)); Text("سنجاق کردن") }
             Text("رنگ یادداشت", fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 noteColors.forEach { c ->
                     Box(Modifier.size(30.dp).clip(CircleShape).background(safeColor(c, Color.White)).clickable { colorHex = c }, contentAlignment = Alignment.Center) {
                         if (colorHex == c) Text("✓", color = Color(0xFF26313B), fontWeight = FontWeight.Bold)
@@ -1408,14 +1465,15 @@ private fun NoteEditorDialog(db: KaramDatabase, initial: NoteEntity?, prefs: Kar
                     if (noteId > 0) db.noteDao().upsert((db.noteDao().getById(noteId) ?: NoteEntity()).copy(linkedTaskId = taskId, updatedAt = now))
                     onDismiss()
                 }
-            }) { Text("ساخت تسک از یادداشت") }
+            }) { Text("ساخت کار از یادداشت") }
             Button(onClick = { scope.launch { persist(); onDismiss() } }) { Text("ذخیره و بستن") }
         }
     }, dismissButton = { TextButton(onClick = { scope.launch { runCatching { persist() }; onDismiss() } }) { Text("بستن") } })
 }
 
-private fun todayTitle(): String = "امروز · " + SimpleDateFormat("EEEE d MMMM", Locale("fa", "IR")).format(Date())
-private fun formatDate(time: Long): String = SimpleDateFormat("yyyy/MM/dd · HH:mm", Locale("fa", "IR")).format(Date(time))
+private val LocalCalendarType = staticCompositionLocalOf { "PERSIAN" }
+@Composable private fun todayTitle(): String = "امروز · " + calendarLabel(System.currentTimeMillis(), "EEEE d MMMM", LocalCalendarType.current)
+@Composable private fun formatDate(time: Long): String = calendarLabel(time, "yyyy/MM/dd · HH:mm", LocalCalendarType.current)
 private fun goalStatusLabel(status: String): String = when (status) {
     "ACTIVE" -> "فعال"; "PAUSED" -> "متوقف"; "COMPLETED" -> "تمام‌شده"; "ARCHIVED" -> "بایگانی"; else -> status
 }
