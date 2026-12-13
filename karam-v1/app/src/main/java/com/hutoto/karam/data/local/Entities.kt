@@ -22,6 +22,8 @@ data class TaskEntity(
     @androidx.room.ColumnInfo(defaultValue = "''") val tagsCsv: String = "",
     @androidx.room.ColumnInfo(defaultValue = "''") val subtasks: String = "",
     @androidx.room.ColumnInfo(defaultValue = "'NONE'") val recurrence: String = "NONE",
+    val recurrenceAnchor: Long? = null,
+    val previousOccurrenceId: Long? = null,
     val importance: String = "UNSET",
     val urgency: String = "UNSET",
     val impact: String = "NORMAL",

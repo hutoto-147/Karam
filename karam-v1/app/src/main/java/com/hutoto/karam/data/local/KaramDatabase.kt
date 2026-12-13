@@ -11,7 +11,7 @@ import androidx.room.RoomDatabase
         ReminderEntity::class, WeeklyFocusEntity::class, TaskHistoryEntity::class,
         NoteEntity::class, NoteChecklistItemEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class KaramDatabase : RoomDatabase() {
@@ -37,13 +37,19 @@ abstract class KaramDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE notes ADD COLUMN manualOrder INTEGER NOT NULL DEFAULT 0")
             }
         }
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3,4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN recurrenceAnchor INTEGER")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN previousOccurrenceId INTEGER")
+            }
+        }
         @Volatile private var instance: KaramDatabase? = null
         fun get(context: Context): KaramDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext,
                 KaramDatabase::class.java,
                 "karam.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
         }
     }
 }

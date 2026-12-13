@@ -26,7 +26,7 @@ class BackupManager(private val db: KaramDatabase, private val preferences: Kara
             add("weeklyFocus", gson.toJsonTree(db.weeklyFocusDao().getAll()))
             add("history", gson.toJsonTree(db.historyDao().getAll()))
             add("notes", gson.toJsonTree(db.noteDao().getAll()))
-            val checklist = db.noteDao().getAll().flatMap { db.noteDao().getChecklist(it.id) }
+            val checklist = db.noteDao().allChecklist()
             add("checklistItems", gson.toJsonTree(checklist))
             add("settings", gson.toJsonTree(settings))
         } }

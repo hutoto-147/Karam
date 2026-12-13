@@ -70,11 +70,12 @@ open class KaramWidgetProvider(private val notes: Boolean) : AppWidgetProvider()
                     val task = db.taskDao().getById(id)
                     if (task != null && task.deletedAt == null && task.status !in setOf("DISCARDED", "EXPIRED")) {
                         val now = System.currentTimeMillis(); val done = task.status != "COMPLETED"
-                        db.withTransaction {
+                        val nextId = db.withTransaction {
                             db.taskDao().upsert(task.copy(status = if (done) "COMPLETED" else "PLANNED", completedAt = if (done) now else null, updatedAt = now))
                             db.historyDao().insert(TaskHistoryEntity(taskId = id, eventType = if (done) "COMPLETED" else "STATUS_CHANGED", oldValue = task.status, newValue = if (done) "COMPLETED" else "PLANNED"))
-                            if (done) { db.reminderDao().dismissPendingForTask(id); createNextOccurrence(db, task, now) }
+                            if (done) { val next = createNextOccurrence(db, task, now); db.reminderDao().dismissPendingForTask(id); next } else null
                         }
+                        scheduleOccurrence(context, db, nextId)
                         if (done) db.reminderDao().getForTask(id).forEach { ReminderScheduler.cancel(context, it.id) }
                     }
                 }
@@ -103,17 +104,18 @@ class KaramWidgetService : RemoteViewsService() {
             val config = widgetConfig(context, id)
             if (notes) {
                 val result = mutableListOf<Entry>()
-                for (note in db.noteDao().getAll().filter { it.deletedAt == null && !it.isArchived && (single || !config.getBoolean("pinned", false) || it.isPinned) && (!single || it.id == config.getLong("note_id", -1)) }.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.manualOrder }.thenByDescending { it.updatedAt })) {
+                val checklist = db.noteDao().allChecklist().groupBy { it.noteId }
+                for (note in db.noteDao().widgetNotes().filter { it.deletedAt == null && !it.isArchived && (single || !config.getBoolean("pinned", false) || it.isPinned) && (!single || it.id == config.getLong("note_id", -1)) }.sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.manualOrder }.thenByDescending { it.updatedAt })) {
                     val color = runCatching { android.graphics.Color.parseColor(note.colorHex) }.getOrDefault(0)
                     result.add(Entry(note.id, (if (note.isPinned) "📌 " else "") + (note.title ?: "یادداشت") + (note.content?.let { "\n" + it.take(180) } ?: ""), color = color))
                     if (note.type == "CHECKLIST") {
-                        val items = db.noteDao().getChecklist(note.id)
+                        val items = checklist[note.id].orEmpty()
                         items.filter { !it.isChecked }.sortedBy { it.sortOrder }.forEach { result.add(Entry(it.id, it.text, it.isChecked, note.id, color)) }
                         val done = items.count { it.isChecked }
                         if(done > 0) result.add(Entry(note.id, "$done مورد انجام‌شده", noteId=note.id, color=color))
                     }
                 }; result
-            } else db.taskDao().getAll().filter { it.deletedAt == null && it.status !in setOf("DISCARDED", "EXPIRED") && (!config.getBoolean("hide_done", false) || it.status != "COMPLETED") }.sortedWith(compareBy<TaskEntity> { it.status == "COMPLETED" }.thenBy { it.deadlineAt ?: Long.MAX_VALUE }).map { Entry(it.id, it.title, it.status == "COMPLETED") }
+            } else db.taskDao().widgetTasks().filter { it.deletedAt == null && it.status !in setOf("DISCARDED", "EXPIRED") && (!config.getBoolean("hide_done", false) || it.status != "COMPLETED") }.sortedWith(compareBy<TaskEntity> { it.status == "COMPLETED" }.thenBy { it.deadlineAt ?: Long.MAX_VALUE }).map { Entry(it.id, it.title, it.status == "COMPLETED") }
         } }
         override fun getCount() = rows.size
         override fun getViewAt(position: Int): RemoteViews? {

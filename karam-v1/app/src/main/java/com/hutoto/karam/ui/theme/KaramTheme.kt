@@ -57,18 +57,28 @@ fun KaramTheme(prefs: KaramPreferences, content: @Composable () -> Unit) {
         surfaceVariant = surface, onSurfaceVariant = secondary, outline = secondary.copy(alpha = .55f),
         error = color(prefs.q1, Color(0xFFC94B4B))
     )
-    val font = when (prefs.fontFamily) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val font = androidx.compose.runtime.remember(context, prefs.fontFamily) { when (prefs.fontFamily) {
+        "VAZIR", "VAZIR_BOLD" -> runCatching {
+            FontFamily(android.graphics.Typeface.createFromAsset(context.assets, if (prefs.fontFamily == "VAZIR_BOLD") "fonts/Vazirmatn-Bold.ttf" else "fonts/Vazirmatn-Regular.ttf"))
+        }.getOrDefault(FontFamily.SansSerif)
         "SERIF" -> FontFamily.Serif
         "MONO" -> FontFamily.Monospace
         "CONDENSED" -> FontFamily(android.graphics.Typeface.create("sans-serif-condensed", 0))
         "MEDIUM" -> FontFamily(android.graphics.Typeface.create("sans-serif-medium", 0))
         "LIGHT" -> FontFamily(android.graphics.Typeface.create("sans-serif-light", 0))
         else -> FontFamily.SansSerif
-    }
+    } }
     val base = Typography()
     val scale = prefs.fontScale.coerceIn(.85f, 1.6f)
     val titleScale = prefs.titleScale.coerceIn(.85f, 1.6f)
     val typography = base.copy(
+        displayMedium = base.displayMedium.copy(fontFamily = font, fontSize = base.displayMedium.fontSize * titleScale),
+        displaySmall = base.displaySmall.copy(fontFamily = font, fontSize = base.displaySmall.fontSize * titleScale),
+        headlineLarge = base.headlineLarge.copy(fontFamily = font, fontSize = base.headlineLarge.fontSize * titleScale),
+        headlineSmall = base.headlineSmall.copy(fontFamily = font, fontSize = base.headlineSmall.fontSize * titleScale),
+        titleSmall = base.titleSmall.copy(fontFamily = font, fontSize = base.titleSmall.fontSize * titleScale),
+        labelSmall = base.labelSmall.copy(fontFamily = font, fontSize = base.labelSmall.fontSize * scale),
         displayLarge = base.displayLarge.copy(fontFamily = font, fontSize = base.displayLarge.fontSize * titleScale),
         headlineMedium = base.headlineMedium.copy(fontFamily = font, fontSize = base.headlineMedium.fontSize * titleScale),
         titleLarge = base.titleLarge.copy(fontFamily = font, fontSize = base.titleLarge.fontSize * titleScale),

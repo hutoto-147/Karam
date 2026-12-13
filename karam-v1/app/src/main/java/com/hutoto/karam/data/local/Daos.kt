@@ -13,6 +13,8 @@ interface TaskDao {
     fun observeAll(): Flow<List<TaskEntity>>
     @Query("SELECT * FROM tasks") suspend fun getAll(): List<TaskEntity>
     @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1") suspend fun getById(id: Long): TaskEntity?
+    @Query("SELECT * FROM tasks WHERE previousOccurrenceId = :id AND deletedAt IS NULL LIMIT 1") suspend fun nextOccurrence(id: Long): TaskEntity?
+    @Query("SELECT * FROM tasks WHERE deletedAt IS NULL AND status NOT IN ('DISCARDED','EXPIRED') ORDER BY status = 'COMPLETED', COALESCE(deadlineAt, 9223372036854775807)") suspend fun widgetTasks(): List<TaskEntity>
     @Upsert suspend fun upsert(task: TaskEntity): Long
     @Upsert suspend fun upsertAll(items: List<TaskEntity>)
     @Query("DELETE FROM tasks") suspend fun clearAll()
@@ -96,6 +98,8 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE deletedAt IS NULL AND isArchived = 1 ORDER BY updatedAt DESC") fun observeArchived(): Flow<List<NoteEntity>>
     @Query("SELECT * FROM notes WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC") fun observeTrash(): Flow<List<NoteEntity>>
     @Query("UPDATE notes SET manualOrder = :position WHERE id = :id") suspend fun setOrder(id: Long, position: Long)
+    @Query("SELECT * FROM notes WHERE deletedAt IS NULL AND isArchived = 0 ORDER BY isPinned DESC, manualOrder DESC, updatedAt DESC") suspend fun widgetNotes(): List<NoteEntity>
+    @Query("SELECT * FROM note_checklist_items ORDER BY sortOrder, id") suspend fun allChecklist(): List<NoteChecklistItemEntity>
     @Query("SELECT * FROM notes") suspend fun getAll(): List<NoteEntity>
     @Query("SELECT * FROM notes WHERE id = :id LIMIT 1") suspend fun getById(id: Long): NoteEntity?
     @Upsert suspend fun upsert(item: NoteEntity): Long

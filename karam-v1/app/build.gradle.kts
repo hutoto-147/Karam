@@ -13,8 +13,8 @@ android {
         applicationId = "com.hutoto.karam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.0-rc4"
+        versionCode = 6
+        versionName = "1.0.0-rc5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -79,6 +79,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.code.gson:gson:2.11.0")
 
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.room:room-testing:2.6.1")
 }

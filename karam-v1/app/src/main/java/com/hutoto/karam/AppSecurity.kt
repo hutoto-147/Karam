@@ -9,6 +9,7 @@ import androidx.fragment.app.FragmentActivity
 internal fun appLockEnabled(context: Context): Boolean = context.getSharedPreferences("karam_security", Context.MODE_PRIVATE).getBoolean("enabled", false)
 internal fun saveAppLock(context: Context, enabled: Boolean) {
     context.getSharedPreferences("karam_security", Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply()
+    if (enabled) context.getSystemService(android.app.NotificationManager::class.java).cancelAll()
     refreshKaramWidgets(context)
 }
 internal fun authenticateKaram(activity: FragmentActivity, result: (Boolean) -> Unit) {
